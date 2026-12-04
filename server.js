@@ -9,6 +9,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const DATA_DIR = path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "appointments.json");
+const requestLog = new Map();
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "20kb" }));
 app.use(express.static(path.join(__dirname, "public")));
@@ -26,7 +27,18 @@ function validate(body) {
   const item = { patientName: clean(body.patientName, 120), phone: clean(body.phone, 40), preferredDate: clean(body.preferredDate, 20), preferredTime: clean(body.preferredTime, 10), reason: clean(body.reason, 1000) };
   const missing = Object.entries(item).filter(([, v]) => !v).map(([k]) => k);
   if (missing.length) return { error: "Лутфан ҳамаи майдонҳои ҳатмиро пур кунед.", missing };
+  if (!/^\+?[0-9 ()-]{7,25}$/.test(item.phone)) return { error: "Рақами телефонро дуруст ворид кунед." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(item.preferredDate) || Number.isNaN(Date.parse(item.preferredDate))) return { error: "Санаи пешниҳодӣ нодуруст аст." };
+  if (item.preferredDate < new Date().toISOString().slice(0, 10)) return { error: "Санаи гузашта интихоб карда намешавад." };
+  if (!/^\d{2}:\d{2}$/.test(item.preferredTime)) return { error: "Вақти пешниҳодӣ нодуруст аст." };
   return { item };
+}
+function requestLimit(req, res, next) {
+  const key = req.ip || "unknown";
+  const now = Date.now();
+  const recent = (requestLog.get(key) || []).filter(time => now - time < 15 * 60 * 1000);
+  if (recent.length >= 5) return res.status(429).json({ error: "Дархостҳо зиёд шуданд. Лутфан баъдтар кӯшиш кунед." });
+  recent.push(now); requestLog.set(key, recent); next();
 }
 function adminOnly(req, res, next) {
   if (!ADMIN_TOKEN || req.get("x-admin-token") !== ADMIN_TOKEN) return res.status(401).json({ error: "Дастрасӣ танҳо барои админ аст." });
@@ -34,7 +46,7 @@ function adminOnly(req, res, next) {
 }
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
-app.post("/api/appointments", async (req, res, next) => {
+app.post("/api/appointments", requestLimit, async (req, res, next) => {
   try {
     const result = validate(req.body);
     if (result.error) return res.status(400).json(result);
