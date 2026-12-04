@@ -1,27 +1,6 @@
-const tokenInput = document.querySelector("#token");
-const loadButton = document.querySelector("#load");
-const output = document.querySelector("#appointments");
-const message = document.querySelector("#message");
-
-function headers() { return { "x-admin-token": tokenInput.value.trim() }; }
-function label(status) { return { pending: "Интизор", confirmed: "Тасдиқшуда", declined: "Радшуда" }[status] || status; }
-function render(items) {
-  if (!items.length) { output.innerHTML = "<p class='empty'>Ҳоло дархосте нест.</p>"; return; }
-  output.innerHTML = items.slice().reverse().map(item => `<article class="appointment-item"><div><span class="status status-${item.status}">${label(item.status)}</span><h2>${escapeHtml(item.patientName)}</h2><p><b>Телефон:</b> ${escapeHtml(item.phone)}<br><b>Вақт:</b> ${escapeHtml(item.preferredDate)} — ${escapeHtml(item.preferredTime)}<br><b>Сабаб:</b> ${escapeHtml(item.reason)}</p></div><div class="status-actions"><button data-id="${item.id}" data-status="confirmed">Тасдиқ</button><button data-id="${item.id}" data-status="declined">Рад</button><button data-id="${item.id}" data-status="pending">Интизор</button></div></article>`).join("");
-}
-function escapeHtml(value) { return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char])); }
-async function loadAppointments() {
-  message.textContent = "Бор мешавад...";
-  const response = await fetch("/api/appointments", { headers: headers() });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Хато");
-  render(data.appointments); message.textContent = `${data.appointments.length} дархост`;
-}
-loadButton.addEventListener("click", () => loadAppointments().catch(error => { message.textContent = error.message; }));
-output.addEventListener("click", async event => {
-  const button = event.target.closest("button[data-id]");
-  if (!button) return;
-  const response = await fetch(`/api/appointments/${button.dataset.id}`, { method: "PATCH", headers: { ...headers(), "Content-Type": "application/json" }, body: JSON.stringify({ status: button.dataset.status }) });
-  if (!response.ok) { const data = await response.json(); message.textContent = data.error || "Хато"; return; }
-  await loadAppointments();
-});
+const tokenInput=document.querySelector("#token"),loadButton=document.querySelector("#load"),refreshButton=document.querySelector("#refresh"),output=document.querySelector("#appointments"),message=document.querySelector("#message"),searchInput=document.querySelector("#search"),filterInput=document.querySelector("#filter");let appointments=[];
+function headers(){return{"x-admin-token":tokenInput.value.trim()}}function label(status){return{pending:"Интизор",confirmed:"Тасдиқшуда",declined:"Радшуда"}[status]||status}function escapeHtml(value){return String(value).replace(/[&<>'"]/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[char]))}
+function updateStats(){const counts={total:appointments.length,pending:0,confirmed:0,declined:0};appointments.forEach(item=>counts[item.status]=(counts[item.status]||0)+1);Object.entries(counts).forEach(([key,value])=>{const el=document.querySelector(`#${key}`);if(el)el.textContent=value})}
+function render(){const query=searchInput.value.trim().toLowerCase(),filter=filterInput.value;const items=appointments.filter(item=>(filter==="all"||item.status===filter)&&(!query||`${item.patientName} ${item.phone}`.toLowerCase().includes(query))).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));if(!items.length){output.innerHTML="<p class='empty'>Дархости мувофиқ ёфт нашуд.</p>";return}output.innerHTML=items.map(item=>`<article class="appointment-item"><div><span class="status status-${escapeHtml(item.status)}">${label(item.status)}</span><h2>${escapeHtml(item.patientName)}</h2><p><b>Телефон:</b> ${escapeHtml(item.phone)}<br><b>Вақт:</b> ${escapeHtml(item.preferredDate)} — ${escapeHtml(item.preferredTime)}<br><b>Сабаб:</b> ${escapeHtml(item.reason)}</p></div><div class="status-actions"><button data-id="${escapeHtml(item.id)}" data-status="confirmed">Тасдиқ</button><button data-id="${escapeHtml(item.id)}" data-status="declined">Рад</button><button data-id="${escapeHtml(item.id)}" data-status="pending">Интизор</button></div></article>`).join("")}
+async function loadAppointments(){message.textContent="Бор мешавад...";loadButton.disabled=true;try{const response=await fetch("/api/appointments",{headers:headers()});const data=await response.json();if(!response.ok)throw Error(data.error||"Хато");appointments=data.appointments||[];updateStats();render();message.textContent=`${appointments.length} дархост бор шуд.`}catch(error){message.textContent=error.message;output.innerHTML="<p class='empty'>Token ё пайвастшавиро санҷед.</p>"}finally{loadButton.disabled=false}}
+loadButton.addEventListener("click",loadAppointments);refreshButton.addEventListener("click",loadAppointments);searchInput.addEventListener("input",render);filterInput.addEventListener("change",render);tokenInput.addEventListener("keydown",event=>{if(event.key==="Enter")loadAppointments()});output.addEventListener("click",async event=>{const button=event.target.closest("button[data-id]");if(!button)return;button.disabled=true;try{const response=await fetch(`/api/appointments/${encodeURIComponent(button.dataset.id)}`,{method:"PATCH",headers:{...headers(),"Content-Type":"application/json"},body:JSON.stringify({status:button.dataset.status})});const data=await response.json();if(!response.ok)throw Error(data.error||"Хато");await loadAppointments()}catch(error){message.textContent=error.message}finally{button.disabled=false}});

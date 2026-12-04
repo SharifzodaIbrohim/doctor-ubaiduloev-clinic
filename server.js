@@ -70,6 +70,13 @@ function validate(body) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(item.preferredDate) || Number.isNaN(Date.parse(item.preferredDate))) return { error: "Санаи пешниҳодӣ нодуруст аст." };
   if (item.preferredDate < new Date().toISOString().slice(0, 10)) return { error: "Санаи гузашта интихоб карда намешавад." };
   if (!/^\d{2}:\d{2}$/.test(item.preferredTime)) return { error: "Вақти пешниҳодӣ нодуруст аст." };
+  const hour = Number(item.preferredTime.slice(0, 2));
+  const minute = Number(item.preferredTime.slice(3));
+  const weekday = new Date(`${item.preferredDate}T12:00:00`).getDay();
+  const minutes = hour * 60 + minute;
+  const closing = weekday === 6 ? 14 * 60 : weekday === 0 ? 0 : 17 * 60;
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return { error: "Вақти пешниҳодӣ нодуруст аст." };
+  if (weekday === 0 || minutes < 8 * 60 || minutes >= closing) return { error: "Ин вақт берун аз реҷаи кори клиника аст." };
   return { item };
 }
 function requestLimit(req, res, next) {
@@ -80,11 +87,20 @@ function requestLimit(req, res, next) {
   recent.push(now); requestLog.set(key, recent); next();
 }
 function adminOnly(req, res, next) {
-  if (!ADMIN_TOKEN || req.get("x-admin-token") !== ADMIN_TOKEN) return res.status(401).json({ error: "Дастрасӣ танҳо барои админ аст." });
+  const supplied = req.get("x-admin-token") || "";
+  const expected = Buffer.from(ADMIN_TOKEN);
+  const actual = Buffer.from(supplied);
+  const valid = expected.length > 0 && expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  if (!valid) return res.status(401).json({ error: "Дастрасӣ танҳо барои админ аст." });
   next();
 }
 
-app.get("/api/health", (_req, res) => res.json({ ok: true }));
+app.get("/api/health", async (_req, res) => {
+  try {
+    if (pool) await pool.query("SELECT 1");
+    res.json({ ok: true, database: pool ? "connected" : "local-fallback" });
+  } catch (_error) { res.status(503).json({ ok: false, database: "unavailable" }); }
+});
 app.post("/api/appointments", requestLimit, async (req, res, next) => {
   try {
     const result = validate(req.body);
@@ -94,8 +110,12 @@ app.post("/api/appointments", requestLimit, async (req, res, next) => {
     res.status(201).json({ message: "Дархост қабул шуд. Админ/менеҷер барои тасдиқ бо шумо тамос мегирад.", appointmentId: item.id });
   } catch (e) { next(e); }
 });
-app.get("/api/appointments", adminOnly, async (_req, res, next) => {
-  try { res.json({ appointments: await readAll() }); } catch (e) { next(e); }
+app.get("/api/appointments", adminOnly, async (req, res, next) => {
+  try {
+    const status = ["pending", "confirmed", "declined"].includes(req.query.status) ? req.query.status : null;
+    const appointments = await readAll();
+    res.json({ appointments: status ? appointments.filter(item => item.status === status) : appointments });
+  } catch (e) { next(e); }
 });
 app.patch("/api/appointments/:id", adminOnly, async (req, res, next) => {
   try {
